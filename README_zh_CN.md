@@ -24,6 +24,10 @@
   </picture>
 </p>
 
+## 手机热点与 Windows 代理开关
+
+安卓手机用 FlClash 共享局域网代理，电脑用热点代理开关按 Wi-Fi 名称自动切换 Windows 手动代理。[下载与配置说明](companions/windows-proxy-switch/README.md)
+
 ## 功能
 
 - **一个应用覆盖 Android、Windows、macOS 和 Linux**，桌面端同时提供 x64 与 ARM64 版本。

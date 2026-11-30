@@ -24,6 +24,10 @@ A multi-platform proxy client based on ClashMeta. Simple to use, open source and
   </picture>
 </p>
 
+## Windows hotspot companion
+
+FlClash on Android can share its LAN proxy over a phone hotspot. The Windows companion switches Windows' manual proxy according to the connected Wi-Fi name. [Setup and downloads](companions/windows-proxy-switch/README.md)
+
 ## Features
 
 - **One app for Android, Windows, macOS and Linux**, with x64 and ARM64 builds on the desktop.

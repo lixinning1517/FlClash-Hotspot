@@ -1,0 +1,7 @@
+/ProxySwitch.exe
+/dist/
+/界面预览.png
+!/docs/
+!/docs/preview.png
+*.wixobj
+*.wixpdb

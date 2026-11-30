@@ -1,0 +1,73 @@
+name: Windows hotspot companion
+
+on:
+  push:
+    tags:
+      - 'proxy-switch-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Get WiX 3
+        shell: pwsh
+        run: |
+          $download = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+          $url = 'https://github.com/wixtoolset/wix3/releases/download/wix314rtm/wix314-binaries.zip'
+          Invoke-WebRequest -Uri $url -OutFile $download
+          $expected = '13F067F38969FAF163D93A804B48EA0576790A202C8F10291F2000F0E356E934'
+          if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) {
+              throw 'Unexpected WiX archive hash.'
+          }
+          Expand-Archive -LiteralPath $download -DestinationPath (Join-Path $env:RUNNER_TEMP 'wix')
+      - name: Build and test
+        shell: pwsh
+        working-directory: companions/windows-proxy-switch
+        run: |
+          .\build-installer.cmd (Join-Path $env:RUNNER_TEMP 'wix')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $packages = @(Get-ChildItem -LiteralPath 'dist' -Filter 'ProxySwitch-*.msi')
+          if ($packages.Count -ne 1) { throw 'Expected one Windows installer.' }
+          $package = $packages[0]
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('proxy-switch-v') -and
+              $package.Name -ne ('ProxySwitch-' + $env:GITHUB_REF_NAME.Substring('proxy-switch-v'.Length) + '.msi')) {
+              throw 'The installer version must match the companion tag.'
+          }
+          '{0}  {1}' -f (Get-FileHash -LiteralPath $package.FullName).Hash.ToLowerInvariant(), $package.Name |
+            Set-Content -LiteralPath 'dist/SHA256SUMS.txt' -Encoding ascii
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ProxySwitch-windows
+          path: |
+            companions/windows-proxy-switch/dist/ProxySwitch-*.msi
+            companions/windows-proxy-switch/dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/proxy-switch-v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ProxySwitch-windows
+          path: companion-release
+      - name: Publish companion release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" companion-release/*.msi companion-release/SHA256SUMS.txt \
+            --verify-tag --latest=false --title "Windows Hotspot Proxy ${GITHUB_REF_NAME#proxy-switch-}" \
+            --notes-file companions/windows-proxy-switch/RELEASE_NOTES.md
