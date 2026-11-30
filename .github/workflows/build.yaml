@@ -76,7 +76,7 @@ jobs:
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         run: |
           if ! git show-ref --verify --quiet refs/tags/v0.8.96; then
-            git fetch --no-tags https://github.com/chen08209/FlClash.git 'refs/tags/v*:refs/tags/v*'
+            git fetch --no-tags --no-recurse-submodules https://github.com/chen08209/FlClash.git 'refs/tags/v*:refs/tags/v*'
           fi
           dart run tool/changelog.dart verify
 
