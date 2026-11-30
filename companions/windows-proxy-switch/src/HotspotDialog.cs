@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Globalization;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -11,20 +12,26 @@ namespace ProxySwitch
         private readonly Font bodyFont = new Font("Microsoft YaHei UI", 10F);
         private readonly Font titleFont = new Font("Microsoft YaHei UI", 16F, FontStyle.Bold);
         private readonly ComboBox name = new ComboBox();
+        private readonly TextBox address = new TextBox();
+        private readonly TextBox port = new TextBox();
         private readonly LinkLabel useCurrent = WindowStyle.Link("使用当前 Wi-Fi", 1);
+        private readonly LinkLabel useGateway = WindowStyle.Link("填入当前热点的网关 IP", 4);
         private readonly Label hint = new Label();
         private readonly Color neutral;
         private readonly Color error;
 
+        private readonly bool requireHotspot;
         internal string SelectedSsid { get; private set; }
+        internal ProxyEndpoint SelectedEndpoint { get; private set; }
 
-        internal HotspotDialog(string ssid)
+        internal HotspotDialog(string ssid, ProxyEndpoint endpoint, bool requireHotspot)
         {
+            this.requireHotspot = requireHotspot;
             SuspendLayout();
             Font = bodyFont;
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Text = "设置热点";
+            Text = "配置热点代理";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = MaximizeBox = false;
@@ -38,14 +45,14 @@ namespace ProxySwitch
             var layout = WindowStyle.Column(342, new Padding(24, 20, 24, 20));
             Controls.Add(layout);
 
-            var title = WindowStyle.Label("目标热点", WindowStyle.Ink);
+            var title = WindowStyle.Label("配置热点代理", WindowStyle.Ink);
             title.Font = titleFont;
             title.Margin = new Padding(0, 0, 0, 5);
             layout.Controls.Add(title, 0, 0);
-            var help = WindowStyle.Label("连上此 Wi-Fi 时，自动开启手动代理。", neutral);
+            var help = WindowStyle.Label("填写手机代理地址和混合端口。", neutral);
             help.Margin = new Padding(0, 0, 0, 19);
             layout.Controls.Add(help, 0, 1);
-            var field = WindowStyle.Label("Wi-Fi 名称（SSID）", WindowStyle.Ink);
+            var field = WindowStyle.Label(requireHotspot ? "目标 Wi-Fi（SSID）" : "目标 Wi-Fi（自动切换时使用）", WindowStyle.Ink);
             field.Margin = new Padding(0, 0, 0, 6);
             layout.Controls.Add(field, 0, 2);
 
@@ -63,19 +70,46 @@ namespace ProxySwitch
             useCurrent.LinkClicked += UseCurrentClick;
             layout.Controls.Add(useCurrent, 0, 4);
 
+            var fields = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2,
+                Margin = new Padding(0, 16, 0, 0), TabIndex = 2 };
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 74));
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26));
+            fields.Controls.Add(WindowStyle.Label("手机代理 IP", WindowStyle.Ink), 0, 0);
+            fields.Controls.Add(WindowStyle.Label("混合端口", WindowStyle.Ink), 1, 0);
+            address.AccessibleName = "手机代理 IP";
+            address.MaxLength = 64;
+            address.Dock = DockStyle.Top;
+            address.Margin = new Padding(0, 6, 12, 0);
+            address.TabIndex = 0;
+            address.Text = endpoint == null ? String.Empty : endpoint.Address;
+            fields.Controls.Add(address, 0, 1);
+            port.AccessibleName = "混合端口";
+            port.MaxLength = 5;
+            port.Dock = DockStyle.Top;
+            port.Margin = new Padding(0, 6, 0, 0);
+            port.TabIndex = 1;
+            port.Text = endpoint == null ? String.Empty : endpoint.Port.ToString(CultureInfo.InvariantCulture);
+            fields.Controls.Add(port, 1, 1);
+            layout.Controls.Add(fields, 0, 5);
+
+            useGateway.TabIndex = 3;
+            useGateway.Margin = new Padding(0, 8, 0, 0);
+            useGateway.LinkClicked += UseGatewayClick;
+            layout.Controls.Add(useGateway, 0, 6);
+
             hint.AutoSize = true;
             hint.UseMnemonic = false;
             hint.Dock = DockStyle.Fill;
             hint.Margin = new Padding(0, 9, 0, 0);
             hint.Visible = false;
-            layout.Controls.Add(hint, 0, 5);
+            layout.Controls.Add(hint, 0, 7);
 
             FlowLayoutPanel actions = new FlowLayoutPanel();
             actions.AutoSize = true;
             actions.Dock = DockStyle.Fill;
             actions.FlowDirection = FlowDirection.RightToLeft;
             actions.Margin = new Padding(0, 20, 0, 0);
-            actions.TabIndex = 2;
+            actions.TabIndex = 4;
             Button cancel = new Button();
             cancel.Text = "取消";
             WindowStyle.StyleButton(cancel, false);
@@ -83,18 +117,18 @@ namespace ProxySwitch
             cancel.DialogResult = DialogResult.Cancel;
             cancel.TabIndex = 1;
             Button save = new Button();
-            save.Text = "保存热点";
+            save.Text = "保存";
             WindowStyle.StyleButton(save, true);
             save.Margin = Padding.Empty;
             save.TabIndex = 0;
             save.Click += SaveClick;
             actions.Controls.Add(save);
             actions.Controls.Add(cancel);
-            layout.Controls.Add(actions, 0, 6);
+            layout.Controls.Add(actions, 0, 8);
             CancelButton = cancel;
             AcceptButton = save;
             ResumeLayout(true);
-            ActiveControl = name;
+            ActiveControl = requireHotspot && String.IsNullOrEmpty(ssid) ? (Control)name : address;
         }
 
         private async void UseCurrentClick(object sender, EventArgs e)
@@ -135,11 +169,35 @@ namespace ProxySwitch
             }
         }
 
+        private async void UseGatewayClick(object sender, EventArgs e)
+        {
+            useGateway.Enabled = false;
+            string hotspot = name.Text;
+            string originalAddress = address.Text;
+            ShowHint("正在读取当前热点的网关…", false);
+            try
+            {
+                string gateway = await Task.Run(() => WifiNetworks.ConnectedGateway(hotspot));
+                if (IsDisposed || !Visible || name.Text != hotspot || address.Text != originalAddress) return;
+                address.Text = gateway;
+                ShowHint("已填入 Wi-Fi 网关。端口请以手机代理应用显示的为准。", false);
+                port.Focus();
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && Visible) ShowHint(ex.Message, true);
+            }
+            finally
+            {
+                if (!IsDisposed) useGateway.Enabled = true;
+            }
+        }
+
         private void SaveClick(object sender, EventArgs e)
         {
             string value = name.Text;
             string problem = null;
-            if (value.Length == 0)
+            if (value.Length == 0 && requireHotspot)
                 problem = "请输入热点名称，也可以使用当前 Wi-Fi。";
             else
             {
@@ -159,7 +217,15 @@ namespace ProxySwitch
                 name.Focus();
                 return;
             }
+            ProxyEndpoint endpoint;
+            if (!ProxyEndpoint.TryCreate(address.Text, port.Text, out endpoint))
+            {
+                ShowHint("请输入有效的手机代理 IP 和 1–65535 之间的端口。", true);
+                address.Focus();
+                return;
+            }
             SelectedSsid = value;
+            SelectedEndpoint = endpoint;
             DialogResult = DialogResult.OK;
         }
 

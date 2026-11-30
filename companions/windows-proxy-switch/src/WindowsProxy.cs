@@ -20,7 +20,7 @@ namespace ProxySwitch
     internal interface IProxySettings
     {
         ProxySnapshot Read();
-        void WriteFlags(int flags);
+        void Write(int flags, string server);
         void NotifyChanged();
     }
 
@@ -101,7 +101,7 @@ namespace ProxySwitch
             }
         }
 
-        public void WriteFlags(int flags)
+        public void Write(int flags, string server)
         {
             const string proxyPolicy = @"\Software\Policies\Microsoft\Internet Explorer\Control Panel";
             const string internetPolicy = @"HKEY_LOCAL_MACHINE\Software\Policies\Microsoft\Windows\CurrentVersion\Internet Settings";
@@ -111,10 +111,24 @@ namespace ProxySwitch
                 Object.Equals(Registry.GetValue("HKEY_LOCAL_MACHINE" + proxyPolicy, "Proxy", null), 1))
                 throw new InvalidOperationException("管理员已限制更改代理设置。");
 
-            ConnectionOption[] options = new ConnectionOption[1];
+            ConnectionOption[] options = new ConnectionOption[server == null ? 1 : 2];
             options[0].Id = ConnectionFlags;
             options[0].Value.Number = flags;
-            ApplyOptions(options, true);
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                if (server != null)
+                {
+                    buffer = Marshal.StringToHGlobalUni(server);
+                    options[1].Id = ProxyServer;
+                    options[1].Value.Pointer = buffer;
+                }
+                ApplyOptions(options, true);
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+            }
         }
 
         private static void ApplyOptions(ConnectionOption[] options, bool write)

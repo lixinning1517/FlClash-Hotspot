@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("代理开关")]
 [assembly: AssemblyDescription("Windows 手动代理开关")]
-[assembly: AssemblyProduct("代理开关")]
-[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyProduct("热点代理开关")]
+[assembly: AssemblyVersion("1.0.5.0")]
 
 namespace ProxySwitch
 {
@@ -22,8 +22,7 @@ namespace ProxySwitch
             {
                 try
                 {
-                    if (LoginStartup.IsEnabled())
-                        LoginStartup.SetEnabled(false);
+                    LoginStartup.RemoveForExecutable(typeof(Program).Assembly.Location);
                     return 0;
                 }
                 catch (Exception)
@@ -51,9 +50,9 @@ namespace ProxySwitch
                         if (!background) activation.Set();
                         return 0;
                     }
-                    using (var app = new ProxyApplication(new WindowsProxy(), activation, resume))
+                    using (var app = new ProxyApplication(new WindowsProxy(), activation, resume, HotspotPreferences.Load()))
                     {
-                        if (!background) app.Window.Show();
+                        if (!background) app.OpenWindow();
                         if (watch) app.SetAutomation(true);
                         Application.Run();
                     }
@@ -81,19 +80,24 @@ namespace ProxySwitch
         private ProxySnapshot current;
         private string notice;
         private bool explainedTray;
+        private bool restoringWindow;
         private HotspotPreferences preferences;
         private bool checkingWifi;
         private bool quitting;
         private string monitorStatus;
         private string observedWifi;
+        private HotspotDialog editor;
         private readonly Stopwatch sinceProbe = new Stopwatch();
 
-        internal ProxyApplication(IProxySettings settings, EventWaitHandle activation, EventWaitHandle resume)
+        internal ProxyApplication(IProxySettings settings, EventWaitHandle activation, EventWaitHandle resume,
+            HotspotPreferences initialPreferences)
         {
             this.settings = settings;
-            preferences = HotspotPreferences.Load();
+            preferences = initialPreferences;
             menu.Items.Add("打开主窗口", null, delegate { OpenWindow(); });
-            var autoItem = menu.Items.Add("按热点自动切换", null, delegate { SetAutomation(!preferences.Enabled); }) as ToolStripMenuItem;
+            var autoItem = menu.Items.Add("按热点自动切换", null, delegate { SetAutomation(!this.preferences.Enabled); }) as ToolStripMenuItem;
+            var manualItem = menu.Items.Add("切换热点代理", null, delegate { Change(); });
+            menu.Items.Add("配置代理…", null, delegate { EditHotspot(this.preferences.Enabled); });
             var loginItem = menu.Items.Add("登录后自动运行", null, delegate
             {
                 try { LoginStartup.SetEnabled(!LoginStartup.IsEnabled()); }
@@ -101,7 +105,9 @@ namespace ProxySwitch
             }) as ToolStripMenuItem;
             menu.Opening += delegate
             {
-                autoItem.Checked = preferences.Enabled;
+                autoItem.Checked = this.preferences.Enabled;
+                autoItem.Enabled = editor == null;
+                manualItem.Enabled = !this.preferences.Enabled && editor == null;
                 try { loginItem.Checked = LoginStartup.IsEnabled(); }
                 catch { loginItem.Enabled = false; }
             };
@@ -109,28 +115,22 @@ namespace ProxySwitch
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { quitting = true; Application.ExitThread(); });
             tray.ContextMenuStrip = menu;
-            tray.MouseClick += delegate(object sender, MouseEventArgs e)
-            {
-                if (e.Button != MouseButtons.Left) return;
-                if (preferences.Enabled) OpenWindow();
-                else Change(null);
-            };
+            tray.MouseClick += TrayMouseClick;
             Window.ToggleRequested += delegate
             {
-                if (current == null)
+                if (preferences.Endpoint == null)
+                    EditHotspot(false);
+                else if (current == null)
                     RefreshState(true);
-                else if (!IsManual(current) && String.IsNullOrWhiteSpace(current.Server))
-                    OpenSettings();
                 else
-                    Change(!IsManual(current));
+                    Change();
             };
-            Window.SettingsRequested += delegate { OpenSettings(); };
-            Window.HotspotSettingsRequested += delegate { EditHotspot(preferences.Enabled); };
-            Window.AutomaticModeRequested += delegate { SetAutomation(!preferences.Enabled); };
+            Window.ConfigurationRequested += delegate { EditHotspot(this.preferences.Enabled); };
+            Window.AutomaticModeRequested += delegate { SetAutomation(!this.preferences.Enabled); };
             Window.Activated += delegate { RefreshState(false); };
             Window.FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
-                if (!quitting && preferences.Enabled && e.CloseReason == CloseReason.UserClosing)
+                if (!quitting && this.preferences.Enabled && e.CloseReason == CloseReason.UserClosing)
                 {
                     e.Cancel = true;
                     HideToTray();
@@ -139,7 +139,7 @@ namespace ProxySwitch
             Window.FormClosed += delegate { quitting = true; Application.ExitThread(); };
             Window.Resize += delegate
             {
-                if (Window.WindowState == FormWindowState.Minimized) HideToTray();
+                if (!restoringWindow && Window.WindowState == FormWindowState.Minimized) HideToTray();
             };
             SetMonitorStatus(null);
             RefreshState(true);
@@ -149,7 +149,7 @@ namespace ProxySwitch
             {
                 if (resume.WaitOne(0)) SetAutomation(true);
                 if (activation.WaitOne(0)) OpenWindow();
-                if (preferences.Enabled)
+                if (this.preferences.Enabled)
                 {
                     if (!checkingWifi && (!sinceProbe.IsRunning || sinceProbe.ElapsedMilliseconds >= 4000))
                         CheckNetwork();
@@ -159,42 +159,63 @@ namespace ProxySwitch
             timer.Start();
         }
 
+        internal void TrayMouseClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) OpenWindow();
+        }
+
         private void HideToTray()
         {
             Window.Hide();
             if (!explainedTray)
             {
-                tray.ShowBalloonTip(2500, "代理开关在托盘中运行", "右键托盘图标可打开主窗口或退出程序。", ToolTipIcon.Info);
+                tray.ShowBalloonTip(2500, "代理开关在托盘中运行", "单击托盘图标打开主窗口，右键可以退出。", ToolTipIcon.Info);
                 explainedTray = true;
             }
         }
 
         internal void SetAutomation(bool enabled)
         {
-            if (enabled && String.IsNullOrEmpty(preferences.Ssid)) EditHotspot(true);
-            else if (enabled != preferences.Enabled) SavePreferences(preferences.Ssid, enabled);
+            if (editor != null) OpenWindow();
+            else if (enabled && (String.IsNullOrEmpty(preferences.Ssid) || preferences.Endpoint == null)) EditHotspot(true);
+            else if (enabled != preferences.Enabled) SavePreferences(preferences.Ssid, preferences.Endpoint, enabled);
             else sinceProbe.Reset();
         }
 
         private void EditHotspot(bool enableAfterSave)
         {
             OpenWindow();
-            using (var dialog = new HotspotDialog(preferences.Ssid))
+            if (editor != null) return;
+            using (var dialog = new HotspotDialog(preferences.Ssid, preferences.Endpoint, enableAfterSave))
             {
-                if (dialog.ShowDialog(Window) == DialogResult.OK)
-                    SavePreferences(dialog.SelectedSsid, enableAfterSave);
+                editor = dialog;
+                DialogResult result;
+                try { result = dialog.ShowDialog(Window); }
+                finally { editor = null; }
+                if (result == DialogResult.OK)
+                    SavePreferences(dialog.SelectedSsid, dialog.SelectedEndpoint, enableAfterSave);
             }
         }
 
-        private void SavePreferences(string ssid, bool enabled)
+        private void SavePreferences(string ssid, ProxyEndpoint endpoint, bool enabled)
         {
-            var next = new HotspotPreferences { Ssid = ssid, Enabled = enabled };
+            var next = new HotspotPreferences { Ssid = ssid, Endpoint = endpoint, Enabled = enabled };
             try { next.Save(); }
             catch (Exception ex) { PresentIssue("热点设置保存失败。" + ex.Message); return; }
+            var previous = preferences.Endpoint;
             preferences = next;
             SetMonitorStatus(null);
-            RefreshState(true);
             sinceProbe.Reset();
+            try
+            {
+                if (previous != null && endpoint != null && previous.Server != endpoint.Server)
+                {
+                    SwitchResult result = ProxyOperations.Apply(settings, previous, false);
+                    Render(result.State, result.Notice);
+                }
+                else RefreshState(true);
+            }
+            catch (Exception ex) { RefreshState(true); PresentIssue(ex.Message); }
         }
 
         private void SetMonitorStatus(string message, string wifi = null)
@@ -213,7 +234,7 @@ namespace ProxySwitch
             {
                 string[] networks = await Task.Run(() => WifiNetworks.ConnectedSsids());
                 if (quitting || rule != preferences) return;
-                SwitchResult result = HotspotRule.Apply(rule.Ssid, networks, settings);
+                SwitchResult result = HotspotRule.Apply(rule.Ssid, rule.Endpoint, networks, settings);
                 if (current == null || current.Flags != result.State.Flags || current.Server != result.State.Server || notice != result.Notice)
                     Render(result.State, result.Notice);
                 string wifi = networks.Length == 0 ? "未连接" : String.Join("、", networks);
@@ -234,16 +255,16 @@ namespace ProxySwitch
             finally { checkingWifi = false; }
         }
 
-        private static bool IsManual(ProxySnapshot state)
+        internal void OpenWindow()
         {
-            return (state.Flags & ProxyOperations.Manual) != 0;
-        }
-
-        private void OpenWindow()
-        {
-            Window.WindowState = FormWindowState.Normal;
-            Window.Show();
-            Window.Activate();
+            restoringWindow = true;
+            try { Window.RestoreFromTray(); }
+            finally { restoringWindow = false; }
+            if (editor != null)
+            {
+                editor.BringToFront();
+                editor.Activate();
+            }
             RefreshState(false);
         }
 
@@ -259,14 +280,14 @@ namespace ProxySwitch
             }
         }
 
-        private void Change(bool? desired)
+        private void Change()
         {
             try
             {
-                SwitchResult result = ProxyOperations.Apply(settings, desired);
+                SwitchResult result = ProxyOperations.Apply(settings, preferences.Endpoint, null);
                 Render(result.State, result.Notice);
                 if (result.NeedsAddress)
-                    OpenSettings();
+                    EditHotspot(false);
                 else if (result.Notice != null && !Window.Visible)
                     OpenWindow();
             }
@@ -303,19 +324,20 @@ namespace ProxySwitch
         {
             current = state;
             notice = message;
-            bool? enabled = state == null ? (bool?)null : IsManual(state);
-            string server = state == null ? String.Empty : state.Server.Trim();
-            if (server.IndexOf('@') >= 0)
-                server = "已配置（地址含身份信息）";
+            ProxyEndpoint endpoint = preferences.Endpoint;
+            bool? enabled = state == null ? (bool?)null : ProxyOperations.UsesEndpoint(state, endpoint);
+            string server = endpoint == null ? String.Empty : endpoint.Server;
             bool automatic = state != null &&
                 (state.Flags & (ProxyOperations.AutomaticDetection | ProxyOperations.AutomaticScript)) != 0;
+            if (message == null && enabled == false && (state.Flags & ProxyOperations.Manual) != 0)
+                message = "Windows 正在使用另一项手动代理设置。";
             Window.ShowState(enabled, server, automatic, message);
             Icon icon = enabled == true ? onIcon : (enabled == false ? offIcon : unknownIcon);
             if (tray.Icon != icon)
                 tray.Icon = icon;
             Window.Icon = icon;
             string status = enabled == true ? "已开启" : (enabled == false ? "已关闭" : "状态未知");
-            tray.Text = "手动代理" + status + (preferences.Enabled ? " · 按热点自动切换" : " · 单击切换");
+            tray.Text = "热点代理" + status + " · 单击打开主窗口";
         }
 
         public void Dispose()

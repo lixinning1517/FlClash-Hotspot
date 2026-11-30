@@ -17,7 +17,7 @@ set "work=%TEMP%\ProxySwitch.Wix-%RANDOM%-%RANDOM%"
 "%wixbin%\candle.exe" -nologo -arch x86 -out "%work%.wixobj" installer\ProxySwitch.wxs
 if errorlevel 1 exit /b 1
 rem ICE91 expects a shared install folder. This package is intentionally per-user.
-"%wixbin%\light.exe" -nologo -ext WixUIExtension -cultures:zh-cn -sice:ICE91 -pdbout "%work%.wixpdb" -out dist\ProxySwitch-1.0.2.msi "%work%.wixobj"
+"%wixbin%\light.exe" -nologo -ext WixUIExtension -cultures:zh-cn -sice:ICE91 -pdbout "%work%.wixpdb" -out dist\ProxySwitch-1.0.5.msi "%work%.wixobj"
 set "result=%errorlevel%"
 if exist "%work%.wixobj" del "%work%.wixobj"
 if exist "%work%.wixpdb" del "%work%.wixpdb"

@@ -24,18 +24,24 @@ namespace ProxySwitch
         internal const int AutomaticScript = 4;
         internal const int AutomaticDetection = 8;
 
-        internal static SwitchResult Apply(IProxySettings settings, bool? desired)
+        internal static bool UsesEndpoint(ProxySnapshot state, ProxyEndpoint endpoint)
+        {
+            return endpoint != null && (state.Flags & Manual) != 0 &&
+                String.Equals(state.Server.Trim(), endpoint.Server, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static SwitchResult Apply(IProxySettings settings, ProxyEndpoint endpoint, bool? desired)
         {
             ProxySnapshot before = settings.Read();
-            bool enabled = (before.Flags & Manual) != 0;
+            bool enabled = UsesEndpoint(before, endpoint);
             bool target = desired ?? !enabled;
             if (target == enabled)
                 return new SwitchResult(before, false, null);
-            if (target && String.IsNullOrWhiteSpace(before.Server))
-                return new SwitchResult(before, true, "请先在 Windows 代理设置中填写地址和端口。");
+            if (target && endpoint == null)
+                return new SwitchResult(before, true, "请先填写手机代理 IP 和端口。");
 
             int flags = target ? before.Flags | Manual : before.Flags & ~Manual;
-            settings.WriteFlags(flags == 0 ? Direct : flags);
+            settings.Write(flags == 0 ? Direct : flags, target ? endpoint.Server : null);
 
             string notice = null;
             try
@@ -56,8 +62,8 @@ namespace ProxySwitch
             {
                 throw new InvalidOperationException("Windows 已接受更改，暂时无法确认开关状态。" + ex.Message, ex);
             }
-            if (((after.Flags & Manual) != 0) != target)
-                notice = "Windows 当前的开关与所选状态不同，请检查系统设置或正在管理代理的程序。";
+            if (UsesEndpoint(after, endpoint) != target)
+                notice = "Windows 未采用选定的热点代理状态。请检查 Windows 代理设置。";
             return new SwitchResult(after, false, notice);
         }
     }

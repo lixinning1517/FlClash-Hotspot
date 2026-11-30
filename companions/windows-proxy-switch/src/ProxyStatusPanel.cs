@@ -9,10 +9,9 @@ namespace ProxySwitch
     {
         private readonly Font headlineFont = new Font("Microsoft YaHei UI", 26f, FontStyle.Bold);
         private readonly Font endpointFont = new Font("Consolas", 11.5f);
-        private readonly Label caption = WindowStyle.Label("Windows 手动代理", Color.White);
+        private readonly Label caption = WindowStyle.Label("热点代理", Color.White);
         private readonly Label headline = WindowStyle.Label("", Color.White);
-        private readonly TextBox endpoint = new TextBox();
-        private readonly ToolTip tip = new ToolTip();
+        private readonly Label endpoint = WindowStyle.Label("", Color.White);
         private bool? enabled;
         private Color surface;
         private Color accent;
@@ -25,9 +24,9 @@ namespace ProxySwitch
             Height = 146;
             Margin = new Padding(0, 0, 0, 14);
             headline.Font = headlineFont;
-            endpoint.ReadOnly = true;
-            endpoint.BorderStyle = BorderStyle.None;
-            endpoint.AccessibleName = "代理服务器地址";
+            endpoint.AutoSize = false;
+            endpoint.AutoEllipsis = true;
+            endpoint.AccessibleDescription = "代理服务器地址";
             endpoint.Font = endpointFont;
             Controls.AddRange(new Control[] { caption, headline, endpoint });
             SetState(null, String.Empty);
@@ -44,13 +43,7 @@ namespace ProxySwitch
             headline.ForeColor = WindowStyle.Contrast ? SystemColors.WindowText : Color.White;
             caption.ForeColor = endpoint.ForeColor = accent;
             headline.Text = !value.HasValue ? "状态未知" : value.Value ? "已开启" : "已关闭";
-            string address = String.IsNullOrWhiteSpace(server) ? value.HasValue ? "尚未设置代理地址" : "未读取代理地址" : server;
-            if (endpoint.Text != address)
-            {
-                endpoint.Text = address;
-                endpoint.SelectionStart = 0;
-                tip.SetToolTip(endpoint, address);
-            }
+            endpoint.Text = String.IsNullOrWhiteSpace(server) ? "尚未设置代理地址" : server;
             Invalidate();
         }
 
@@ -124,7 +117,7 @@ namespace ProxySwitch
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
-            if (disposing) { headlineFont.Dispose(); endpointFont.Dispose(); tip.Dispose(); }
+            if (disposing) { headlineFont.Dispose(); endpointFont.Dispose(); }
         }
     }
 }

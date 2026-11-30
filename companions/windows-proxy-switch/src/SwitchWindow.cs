@@ -15,11 +15,11 @@ namespace ProxySwitch
         private readonly Label monitorMessage = WindowStyle.Label("", WindowStyle.Muted);
         private readonly Label feedback = WindowStyle.Label("", WindowStyle.Muted);
         private readonly Button manual = new Button();
+        private readonly LinkLabel settings = WindowStyle.Link("配置代理…", 0);
         private readonly ToolTip tip = new ToolTip();
 
         internal event EventHandler ToggleRequested;
-        internal event EventHandler SettingsRequested;
-        internal event EventHandler HotspotSettingsRequested;
+        internal event EventHandler ConfigurationRequested;
         internal event EventHandler AutomaticModeRequested;
 
         internal SwitchWindow()
@@ -69,7 +69,7 @@ namespace ProxySwitch
             var edit = WindowStyle.Link("更换…", 1);
             edit.AccessibleName = "更换目标热点";
             edit.Anchor = AnchorStyles.Right;
-            edit.LinkClicked += delegate { Raise(HotspotSettingsRequested); };
+            edit.LinkClicked += delegate { Raise(ConfigurationRequested); };
             card.Controls.Add(edit, 2, 3);
             root.Controls.Add(card, 0, 1);
 
@@ -79,8 +79,7 @@ namespace ProxySwitch
                 ColumnCount = 2, Margin = new Padding(1, 13, 1, 0) };
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var settings = WindowStyle.Link("Windows 代理设置  ↗", 0);
-            settings.LinkClicked += delegate { Raise(SettingsRequested); };
+            settings.LinkClicked += delegate { Raise(ConfigurationRequested); };
             footer.Controls.Add(settings, 0, 0);
             WindowStyle.StyleButton(manual, true);
             manual.Margin = Padding.Empty;
@@ -91,6 +90,14 @@ namespace ProxySwitch
             ShowState(null, null, false, null);
             ShowAutomation(false, null, null, null);
             ResumeLayout(true);
+        }
+
+        internal void RestoreFromTray()
+        {
+            Show();
+            WindowState = FormWindowState.Normal;
+            BringToFront();
+            Activate();
         }
 
         private void Raise(EventHandler action)
@@ -117,12 +124,14 @@ namespace ProxySwitch
         internal void ShowState(bool? enabled, string server, bool automatic, string message)
         {
             hero.SetState(enabled, server);
+            bool hasAddress = !String.IsNullOrWhiteSpace(server);
+            settings.Visible = hasAddress;
             string automaticNote = automatic && enabled == false ? "Windows 自动代理配置已启用，部分连接仍可能使用代理。" : "";
             feedback.Text = String.IsNullOrEmpty(message) ? automaticNote :
                 String.IsNullOrEmpty(automaticNote) ? message : message + Environment.NewLine + automaticNote;
             feedback.Visible = feedback.Text.Length != 0;
-            manual.Text = !enabled.HasValue ? "重新读取状态" : enabled.Value ? "关闭手动代理" :
-                String.IsNullOrWhiteSpace(server) ? "配置代理地址" : "开启手动代理";
+            manual.Text = !hasAddress ? "配置代理…" : !enabled.HasValue ? "重新读取状态" :
+                enabled.Value ? "关闭热点代理" : "开启热点代理";
         }
 
         internal void ShowAutomation(bool enabled, string hotspot, string wifi, string message)

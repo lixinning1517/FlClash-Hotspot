@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="热点代理开关" Language="2052" Codepage="936"
-           Version="1.0.2" Manufacturer="ProxySwitch"
+           Version="1.0.5" Manufacturer="ProxySwitch"
            UpgradeCode="B40D4458-944B-4938-9CFE-BF78439CCFE6">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
              InstallPrivileges="limited" SummaryCodepage="936"
@@ -27,15 +27,21 @@
           <Directory Id="INSTALLFOLDER" Name="ProxySwitch">
             <Component Id="AppFiles" Guid="89B4F928-F1B9-4517-B627-587811960B44">
               <File Id="AppExecutable" Source="ProxySwitch.exe" />
+              <File Id="UninstallExecutable" Source="Uninstall.exe" />
               <File Id="UserGuide" Source="installer\使用说明.txt" />
               <File Id="LicenseNotice" Name="LICENSE.txt" Source="LICENSE" />
               <Shortcut Id="StartMenuEntry" Directory="ProgramMenuFolder" Name="热点代理开关"
                         Target="[#AppExecutable]" Description="按 Wi-Fi 热点切换 Windows 手动代理"
                         WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+              <Shortcut Id="UninstallStartMenuEntry" Directory="ProgramMenuFolder" Name="卸载热点代理开关"
+                        Target="[#UninstallExecutable]" Description="从这台电脑上卸载热点代理开关"
+                        WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
               <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
               <RemoveFolder Id="RemoveEmptyUserProgramsFolder" Directory="UserProgramsFolder" On="uninstall" />
               <RegistryValue Root="HKCU" Key="Software\ProxySwitch\Installer" Name="InstallDir"
                              Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+              <RegistryValue Root="HKCU" Key="Software\ProxySwitch\Installer" Name="ProductCode"
+                             Type="string" Value="[ProductCode]" />
             </Component>
           </Directory>
         </Directory>

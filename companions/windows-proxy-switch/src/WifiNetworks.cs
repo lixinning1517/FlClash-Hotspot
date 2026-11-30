@@ -2,6 +2,10 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -62,11 +66,38 @@ namespace ProxySwitch
 
         internal static string[] ConnectedSsids()
         {
+            return ConnectedInterfaces().Values.Distinct(StringComparer.Ordinal).ToArray();
+        }
+
+        internal static string ConnectedGateway(string hotspot)
+        {
+            Dictionary<Guid, string> connected = ConnectedInterfaces();
+            Guid[] matching = connected.Where(item => String.IsNullOrEmpty(hotspot) || item.Value == hotspot)
+                .Select(item => item.Key).ToArray();
+            if (matching.Length != 1)
+                throw new InvalidOperationException("请连接并选中一个手机热点，或直接输入手机的代理 IP。");
+
+            foreach (NetworkInterface adapter in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                Guid id;
+                if (!Guid.TryParse(adapter.Id, out id) || id != matching[0] || adapter.OperationalStatus != OperationalStatus.Up)
+                    continue;
+                IPAddress[] addresses = adapter.GetIPProperties().GatewayAddresses.Select(g => g.Address)
+                    .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork && !ip.Equals(IPAddress.Any))
+                    .Distinct().ToArray();
+                if (addresses.Length == 1)
+                    return addresses[0].ToString();
+            }
+            throw new InvalidOperationException("当前热点没有唯一的 IPv4 网关。请手动输入手机的代理 IP。");
+        }
+
+        private static Dictionary<Guid, string> ConnectedInterfaces()
+        {
             IntPtr client;
             int version;
             int status = WlanOpenHandle(2, IntPtr.Zero, out version, out client);
             if (status == 1062 || status == 1058) // WLAN AutoConfig is stopped or disabled.
-                return new string[0];
+                return new Dictionary<Guid, string>();
             CheckStatus(status);
 
             try
@@ -96,12 +127,12 @@ namespace ProxySwitch
             finally { WlanCloseHandle(client, IntPtr.Zero); }
         }
 
-        private static string[] ReadNames(IntPtr client, List<Guid> connected)
+        private static Dictionary<Guid, string> ReadNames(IntPtr client, List<Guid> connected)
         {
-            if (connected.Count == 0)
-                return new string[0];
-
             Dictionary<Guid, string> known = new Dictionary<Guid, string>();
+            if (connected.Count == 0)
+                return known;
+
             try
             {
                 // .NET Framework projects the OS WinRT types without a Windows SDK dependency.
@@ -143,16 +174,12 @@ namespace ProxySwitch
                 throw new InvalidOperationException("Windows 无法读取当前 Wi-Fi 连接。" + cause.Message, cause);
             }
 
-            List<string> ssids = new List<string>();
             foreach (Guid id in connected)
             {
-                string ssid;
-                if (!known.TryGetValue(id, out ssid))
-                    ssid = ReadSsid(client, id);
-                if (!ssids.Contains(ssid))
-                    ssids.Add(ssid);
+                if (!known.ContainsKey(id))
+                    known[id] = ReadSsid(client, id);
             }
-            return ssids.ToArray();
+            return known;
         }
 
         private static string ReadSsid(IntPtr client, Guid id)

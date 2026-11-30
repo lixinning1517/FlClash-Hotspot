@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Text;
-using Microsoft.Win32;
 
 namespace ProxySwitch
 {
@@ -10,6 +9,7 @@ namespace ProxySwitch
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         internal string Ssid = String.Empty;
         internal bool Enabled;
+        internal ProxyEndpoint Endpoint;
 
         private static string FilePath
         {
@@ -25,7 +25,7 @@ namespace ProxySwitch
             return LoadFrom(FilePath);
         }
 
-        private static HotspotPreferences LoadFrom(string path)
+        internal static HotspotPreferences LoadFrom(string path)
         {
             try
             {
@@ -34,14 +34,21 @@ namespace ProxySwitch
                 {
                     string enabled = reader.ReadLine();
                     string ssid = reader.ReadLine();
+                    string address = reader.ReadLine();
+                    ProxyEndpoint endpoint = null;
                     if ((enabled != "enabled=0" && enabled != "enabled=1") ||
-                        ssid == null || !ssid.StartsWith("ssid64=", StringComparison.Ordinal) ||
-                        reader.ReadLine() != null)
+                        ssid == null || !ssid.StartsWith("ssid64=", StringComparison.Ordinal))
                         throw new FormatException();
+                    if (address != null && (!address.StartsWith("address=", StringComparison.Ordinal) ||
+                        !ProxyEndpoint.TryCreate(address.Substring("address=".Length), reader.ReadLine(), out endpoint) ||
+                        reader.ReadLine() != null))
+                        throw new FormatException();
+                    string hotspot = Utf8.GetString(Convert.FromBase64String(ssid.Substring("ssid64=".Length)));
                     return new HotspotPreferences
                     {
-                        Enabled = enabled == "enabled=1",
-                        Ssid = Utf8.GetString(Convert.FromBase64String(ssid.Substring("ssid64=".Length)))
+                        Enabled = enabled == "enabled=1" && endpoint != null && hotspot.Length != 0,
+                        Ssid = hotspot,
+                        Endpoint = endpoint
                     };
                 }
             }
@@ -61,7 +68,7 @@ namespace ProxySwitch
             SaveTo(FilePath);
         }
 
-        private void SaveTo(string path)
+        internal void SaveTo(string path)
         {
             string directory = Path.GetDirectoryName(path);
             Directory.CreateDirectory(directory);
@@ -74,6 +81,11 @@ namespace ProxySwitch
                     writer.WriteLine(Enabled ? "enabled=1" : "enabled=0");
                     // Base64 preserves leading spaces, line breaks and other SSID characters exactly.
                     writer.WriteLine("ssid64=" + Convert.ToBase64String(Utf8.GetBytes(Ssid ?? String.Empty)));
+                    if (Endpoint != null)
+                    {
+                        writer.WriteLine("address=" + Endpoint.Address);
+                        writer.WriteLine(Endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    }
                     writer.Flush();
                     file.Flush(true);
                 }
@@ -95,40 +107,4 @@ namespace ProxySwitch
         }
     }
 
-    internal static class LoginStartup
-    {
-        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string ValueName = "ProxySwitch";
-
-        private static string Command
-        {
-            get { return "\"" + Path.GetFullPath(typeof(LoginStartup).Assembly.Location) + "\" --background"; }
-        }
-
-        internal static bool IsEnabled()
-        {
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey))
-            {
-                string value = key == null ? null : key.GetValue(ValueName) as string;
-                return String.Equals(value, Command, StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        internal static void SetEnabled(bool enabled)
-        {
-            if (enabled)
-            {
-                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey))
-                    key.SetValue(ValueName, Command, RegistryValueKind.String);
-            }
-            else
-            {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey, true))
-                {
-                    if (key != null)
-                        key.DeleteValue(ValueName, false);
-                }
-            }
-        }
-    }
 }
